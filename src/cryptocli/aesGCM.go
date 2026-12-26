@@ -26,7 +26,7 @@ format:
 The length is the one of the data, without the tag.
 
 encryption:
-	- A 12 bytes salt is generated and the key is derived using scrypt with 2^18 rounds
+	- A 12 bytes salt is generated and the 16 or 32 bytes key is derived using scrypt with N=2^18, r=8 and p=1
 	- We generate an 8 bytes nonce using crypto/rand.
 	- Then we write the salt and that nonce to the pipeline
 	- A 4 bytes counter is started at 0
@@ -40,7 +40,7 @@ encryption:
 
 decryption:
 	- The salt is read from the pipeline
-	- The key gets derived using that salt and scrypt with 2^18 rounds
+	- The key gets derived using that salt and scrypt with the same parameters
 	- We read the next 8 bytes to get the nonce
 	- A 4 bytes counter is started at 0 and gets appended to the nonce in little endian format
 	- We then read the next 4 bytes which is the length of the payload in little endian format
@@ -114,6 +114,7 @@ func (m *AESGCM) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -261,14 +262,14 @@ func startAesGCMEncrypt(cb MessageChannelFunc, mc *MessageChannel, m *AESGCM, wg
 		return
 	}
 
-	outc <- salt
-
 	key, err := AESGCMDeriveKey(salt, m.password, m.flags.keyLen / 8)
 	if err != nil {
 		err = errors.Wrap(err, "Error derivating key in aes module")
 		log.Println(err.Error())
 		return
 	}
+
+	outc <- salt
 
 	aead, err := NewAESAEAD(key)
 	if err != nil {
@@ -285,7 +286,7 @@ func startAesGCMEncrypt(cb MessageChannelFunc, mc *MessageChannel, m *AESGCM, wg
 		return
 	}
 
-	outc <- nonce.Nonce()[:nonceLength]
+	outc <- append([]byte{}, nonce.Nonce()[:nonceLength]...)
 
 	l := make([]byte, 4)
 
@@ -307,7 +308,7 @@ func startAesGCMEncrypt(cb MessageChannelFunc, mc *MessageChannel, m *AESGCM, wg
 		}
 
 		if rotate {
-			outc <- nonce.Nonce()[:nonceLength]
+			outc <- append([]byte{}, nonce.Nonce()[:nonceLength]...)
 		}
 	}
 }

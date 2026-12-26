@@ -59,7 +59,7 @@ func ReadBytesStep(r io.Reader, cb func([]byte) (bool)) (error) {
 
 		down++
 
-		if down == 3 && power != ReaderMaxPowerSize {
+		if down == 3 && power != ReaderMinPowerSize {
 			power--
 			down = 0
 		}

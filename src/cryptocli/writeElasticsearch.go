@@ -73,6 +73,7 @@ func (m *WriteElasticsearch) Init(in, out chan *Message, global *GlobalFlags) (e
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -209,7 +210,7 @@ func startWriteElasticsearch(m *WriteElasticsearch, index string, client *elasti
 
 		for {
 			data := &WriteElasticsearchInput{}
-			err := decoder.Decode(&data)
+			err := decoder.Decode(data)
 			if err != nil {
 				if err == io.EOF {
 					return
@@ -217,6 +218,11 @@ func startWriteElasticsearch(m *WriteElasticsearch, index string, client *elasti
 
 				err = errors.Wrapf(err, "Error unmarshaling JSON")
 				log.Println(err.Error())
+				return
+			}
+
+			if data.Source == nil {
+				log.Println("Missing \"_source\" in the JSON document in write-elasticsearch")
 				return
 			}
 
@@ -247,7 +253,7 @@ func (m *WriteElasticsearch) SetFlagSet(fs *pflag.FlagSet, args []string) {
 	fs.StringVar(&m.server, "server", "http://localhost:9200", "Specify elasticsearch server to query")
 	fs.StringVar(&m.index, "index", "", "Default index to write to. Uses \"_index\" if found in input")
 	fs.BoolVar(&m.create, "create", false, "Fail if the document ID already exists")
-	fs.BoolVar(&m.raw, "raw", false, "Use the json as the _source directly, automatically generating ids. Expects \"--index\" to be present")
+	fs.BoolVar(&m.raw, "raw", false, "Save each message as a string in the \"message\" field with a \"@timestamp\", automatically generating ids. Expects \"--index\" to be present")
 	fs.IntVar(&m.bulkActions, "bulk-actions", 500, "Max bulk actions when indexing")
 	fs.DurationVar(&m.flushInterval, "flush-interval", 5 * time.Second, "Max interval duration between two bulk requests")
 	fs.IntVar(&m.bulkSize, "bulk-size", 10 << 20 /* 10MiB*/, "Max bulk size in bytes when indexing")

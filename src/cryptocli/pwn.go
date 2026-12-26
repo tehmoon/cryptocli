@@ -49,6 +49,7 @@ func (m *Pwn) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -288,6 +289,7 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 					switch message.Type {
 						case MessageTypeTerminate:
 							if ! init {
+								pmc.Start(nil)
 								close(pmc.Channel)
 							}
 							wg.Wait()
@@ -513,6 +515,7 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 		defer close(cancel)
 
 		_, err := vm.Call("start", nil, metadata)
+		go DrainChannel(inc, nil) // start can return before the end of the input
 		if err != nil {
 			err = errors.Wrap(err, "Error calling start function")
 			log.Println(err.Error())

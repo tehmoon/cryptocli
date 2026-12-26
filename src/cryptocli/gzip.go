@@ -29,6 +29,7 @@ func (m Gzip) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 

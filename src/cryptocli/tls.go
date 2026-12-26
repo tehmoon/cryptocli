@@ -151,6 +151,8 @@ func tlsHandler(conn net.Conn, m *TLS, relay *TLSRelayer) {
 	if err != nil && err != ErrTLSAbortHandshake {
 		err = errors.Wrap(err, "Error with TLS handshake")
 		log.Println(err.Error())
+		mc.Start(nil) // not done yet when the client does not speak TLS
+		_, inc = cb()
 		close(mc.Channel)
 		wrapper.Close()
 		DrainChannel(inc, nil)

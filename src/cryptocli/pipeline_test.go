@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -14,7 +15,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -75,8 +78,12 @@ func runStreams(t *testing.T, pipe string, streams ...stream) []string {
 			cbs = append(cbs, (<-in).Interface.(MessageChannelFunc))
 		}
 
+		wg := &sync.WaitGroup{}
+		wg.Add(len(streams))
 		for i := range streams {
 			go func(s stream, mc *MessageChannel) {
+				defer wg.Done()
+
 				mc.Start(s.metadata)
 				for _, chunk := range s.chunks {
 					mc.Channel <- []byte(chunk)
@@ -89,11 +96,20 @@ func runStreams(t *testing.T, pipe string, streams ...stream) []string {
 			_, inc := cb()
 			for payload := range inc {
 				outputs[i] += string(payload)
+
+				// The receiver may change what it gets: a module that still
+				// uses it gives a wrong output, or a race.
+				for j := range payload {
+					payload[j] = 0
+				}
 			}
 		}
 
 		for range in {
 		}
+
+		// Even a module that stops early has to read its whole input
+		wg.Wait()
 	}()
 
 	select {
@@ -136,6 +152,7 @@ func freeAddr(t *testing.T) string {
 
 func TestTransforms(t *testing.T) {
 	t.Setenv("CRYPTOCLI_TEST", "secret")
+	long := strings.Repeat("a", 100000)
 
 	tests := []struct {
 		pipe   string
@@ -159,6 +176,7 @@ func TestTransforms(t *testing.T) {
 		{"byte --delimiter , --append |", []string{"a,", "b,"}, "a,|b,|"},
 		{"byte --delimiter , --append |", []string{"a,b"}, "a,|b|"},
 		{"byte --delimiter , --append |", []string{"a\nb,c,"}, "a\nb,|c,|"},
+		{"byte --delimiter , --append |", []string{long + ",b"}, long + ",|b|"},
 		{"byte --delimiter , --max-messages 1", []string{"a,b,c,"}, "a,"},
 		{"byte --delimiter , --skip-messages 1", []string{"a,b,c,"}, "b,c,"},
 		{"byte --delimiter , --skip-messages 1 --max-messages 1", []string{"a,b,c,"}, "b,"},
@@ -233,6 +251,45 @@ func TestMultiStreams(t *testing.T) {
 	})
 }
 
+// A module terminated before any stream still has to start the one it opened,
+// or the next module waits for it forever.
+func TestNoStream(t *testing.T) {
+	t.Setenv("CRYPTOCLI_TEST", "password")
+
+	for _, pipe := range []string{
+		`aes-gcm --encrypt --password-in "env --var CRYPTOCLI_TEST"`, "base64 --encode", "byte", "dgst --algo sha256",
+		"env --var A", "fork cat", "gunzip", "gzip", "hex --encode", "http --url http://a", "lower",
+		"null", "read-file --path a", "stdout", "tcp --addr a:1", "unzip --pattern a", "upper",
+		"websocket --url ws://a", "write-file --path a",
+	} {
+		in, out, _, err := InitPipeline(pipe, &GlobalFlags{MultiStreams: true, MaxConcurrentStreams: 1})
+		if err != nil {
+			t.Fatalf("%q: %v", pipe, err)
+		}
+
+		go func() {
+			out <- &Message{Type: MessageTypeTerminate}
+			close(out)
+		}()
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+
+			_, inc := (<-in).Interface.(MessageChannelFunc)()
+			DrainChannel(inc, nil)
+			for range in {
+			}
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(testTimeout / 10):
+			t.Errorf("%q did not finish", pipe)
+		}
+	}
+}
+
 func TestGzipIsComplete(t *testing.T) {
 	for _, chunks := range [][]string{{"ab", "cd"}, nil} {
 		reader, err := gzip.NewReader(strings.NewReader(run(t, "gzip", chunks...)))
@@ -245,6 +302,21 @@ func TestGzipIsComplete(t *testing.T) {
 		if err != nil || string(got) != strings.Join(chunks, "") {
 			t.Errorf("%q: got %q, %v", chunks, got, err)
 		}
+	}
+}
+
+// More data than a reader buffers has to follow what cannot be decoded.
+func TestInvalidInput(t *testing.T) {
+	junk := strings.Repeat("!", 100000)
+
+	for _, pipe := range []string{"base64 --decode", "gunzip", "hex --decode"} {
+		if got := run(t, pipe, junk, junk); got != "" {
+			t.Errorf("%q: got %q, want nothing", pipe, got)
+		}
+	}
+
+	if got := run(t, "gunzip", run(t, "gzip", "abc"), junk, junk); got != "abc" {
+		t.Errorf("gunzip: got %q, want %q", got, "abc")
 	}
 }
 
@@ -281,6 +353,16 @@ func TestAESGCM(t *testing.T) {
 	if got := decrypt(" --256", encrypt(" --128=false --256")); got != plain {
 		t.Errorf("256 bits: got %q, want %q", got, plain)
 	}
+}
+
+func TestReadBytesStepBuffer(t *testing.T) {
+	ReadBytesStep(iotest.OneByteReader(strings.NewReader(strings.Repeat("a", 100))), func(payload []byte) bool {
+		if cap(payload) < 2<<ReaderMinPowerSize {
+			t.Errorf("the buffer went down to %d bytes", cap(payload))
+			return false
+		}
+		return true
+	})
 }
 
 func TestReadLine(t *testing.T) {
@@ -329,6 +411,15 @@ func TestPwn(t *testing.T) {
 	pipe := fmt.Sprintf(`pwn --file-pipe "read-file --path %s"`, js)
 	if got, want := run(t, pipe, "a1\nb2\nc3"), "a;b;c;end"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestPwnStopsEarly(t *testing.T) {
+	js := tempFile(t, "test.js", `function start() { write("done") }`)
+
+	pipe := fmt.Sprintf(`pwn --file-pipe "read-file --path %s"`, js)
+	if got := run(t, pipe, "a", "b", "c"); got != "done" {
+		t.Errorf("got %q, want %q", got, "done")
 	}
 }
 
@@ -430,6 +521,24 @@ func TestServerMetadata(t *testing.T) {
 	}
 }
 
+func TestTLSInvalidClient(t *testing.T) {
+	addr := freeAddr(t)
+
+	metadata := openServer(t, "tls --listen "+addr, func() {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		fmt.Fprint(conn, "GET / HTTP/1.1\r\n\r\n")
+		io.Copy(io.Discard, conn)
+	})
+	if len(metadata) != 0 {
+		t.Errorf("got %v, want no metadata", metadata)
+	}
+}
+
 // pwn's readFromPipe goes through ReadAllPipeline.
 func TestReadAllPipelineServer(t *testing.T) {
 	addr := freeAddr(t)
@@ -444,13 +553,12 @@ func TestReadAllPipelineServer(t *testing.T) {
 		got <- string(data)
 	}()
 
-	var conn net.Conn
-	for i := 0; conn == nil && i < 100; i++ {
-		conn, _ = net.Dial("tcp", addr)
+	conn, err := net.Dial("tcp", addr)
+	for start := time.Now(); err != nil; conn, err = net.Dial("tcp", addr) {
+		if time.Since(start) > testTimeout {
+			t.Fatal(err)
+		}
 		time.Sleep(10 * time.Millisecond)
-	}
-	if conn == nil {
-		t.Fatal("tcp-server is not listening")
 	}
 	fmt.Fprint(conn, "hello")
 	conn.Close()
@@ -465,24 +573,51 @@ func TestReadAllPipelineServer(t *testing.T) {
 	}
 }
 
-func TestWriteElasticsearchCreate(t *testing.T) {
-	var bulk string
+// The fake server answers a bulk request with its first action, and a search
+// with the name of the index as the number of hits.
+func TestElasticsearch(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/_bulk" {
-			body, _ := io.ReadAll(r.Body)
-			bulk = string(body)
-		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"items": []}`)
+
+		if r.URL.Path == "/_bulk" {
+			action, _, _ := bufio.NewReader(r.Body).ReadLine()
+			fmt.Fprintf(w, `{"items": [%s]}`, action)
+			return
+		}
+
+		index := strings.Split(r.URL.Path, "/")[1]
+		if index == "" {
+			index = "0"
+		}
+		fmt.Fprintf(w, `{"hits": {"total": {"value": %s}, "hits": [{"_id": "%s"}]}}`, index, index)
 	}))
 	defer server.Close()
 
-	for flag, action := range map[string]string{"": "index", " --create": "create"} {
-		run(t, "write-elasticsearch --server "+server.URL+flag, `{"_index": "a", "_id": "1", "_source": {}}`)
-
-		if !strings.HasPrefix(bulk, `{"`+action+`":`) {
-			t.Errorf("%q sent %q, want the %q action", flag, bulk, action)
+	streams := make([]stream, 20)
+	for i := range streams {
+		streams[i] = stream{
+			metadata: map[string]interface{}{"name": i + 1},
+			chunks:   []string{`{"_id": "1", "_source": {}}`},
 		}
+	}
+
+	tests := []struct{ pipe, want string }{
+		{"write-elasticsearch --index {{.name}}", `{"index":{"_index":"%d","_id":"1"}}`},
+		{"write-elasticsearch --create --index {{.name}}", `{"create":{"_index":"%d","_id":"1"}}`},
+		{"query-elasticsearch --count-only --index {{.name}}", "%d\n"},
+		{"query-elasticsearch --size 1 --index {{.name}}", `{"_id":"%d","_seq_no":null,"_primary_term":null}` + "\n"},
+	}
+
+	for _, test := range tests {
+		for i, got := range runStreams(t, test.pipe+" --server "+server.URL, streams...) {
+			if want := fmt.Sprintf(test.want, i+1); got != want {
+				t.Errorf("%q, stream %d: got %q, want %q", test.pipe, i, got, want)
+			}
+		}
+	}
+
+	if got := run(t, "write-elasticsearch --server "+server.URL, `{"user": "bob"}`, `{}`); got != "" {
+		t.Errorf("wrote a document without a _source: %q", got)
 	}
 }
 

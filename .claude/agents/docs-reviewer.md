@@ -11,7 +11,7 @@ Review `git diff origin/master...HEAD` plus anything uncommitted, unless told ot
 
 ## What to check
 
-1. **Claims.** Run what can be run, read the code for the rest. An example has to do what its title says, not only parse: `TestReadmeExamples` already covers parsing, and `TestReadmeUsage` the flags.
+1. **Claims.** Run what can be run, read the code for the rest. An example has to do what its title says, not only parse: `TestReadmeExamples` already covers parsing, and `TestReadmeUsage` the flags of the modules.
 2. **Both directions.** Something in the code that a user needs and the docs do not say, and something the docs say that the code no longer does. Mostly: metadata keys and types, the pwn functions, defaults that surprise.
 3. **`specs/pipeline.md`** against `message.go`, `pipeline.go` and a few modules. **The comment in `aesGCM.go`** against the bytes it writes and reads.
 4. **Instructions.** The commands in `CLAUDE.md` work, the files and tests named in `CLAUDE.md`, `specs/` and `.claude/agents/` exist.

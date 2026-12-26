@@ -43,6 +43,7 @@ func (m Env) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 

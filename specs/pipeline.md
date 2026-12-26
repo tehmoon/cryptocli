@@ -1,6 +1,6 @@
 # The pipeline contract
 
-What a module has to do to work in a pipeline. The types are in `src/cryptocli/message.go`, the wiring in `src/cryptocli/pipeline.go`. `src/cryptocli/upper.go` is the smallest module that follows all of it.
+What a module has to do to work in a pipeline. The types are in `src/cryptocli/message.go`, the wiring in `src/cryptocli/pipeline.go`. `src/cryptocli/upper.go` is a short module that follows it.
 
 ## The ring
 

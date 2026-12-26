@@ -25,7 +25,7 @@ type WriteFile struct {
 
 func (m *WriteFile) SetFlagSet(fs *pflag.FlagSet, args []string) {
 	fs.StringVar(&m.path, "path", "", "Metadata template for file path")
-	fs.Uint32Var(&m.mode, "mode", 0640, "Set file's mode if created when writting")
+	fs.Uint32Var(&m.mode, "mode", 0640, "Set file's mode if created when writting, octal needs a leading 0")
 	fs.BoolVar(&m.append, "append", false, "Append data instead of truncating when writting")
 }
 
@@ -55,6 +55,7 @@ func (m *WriteFile) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 

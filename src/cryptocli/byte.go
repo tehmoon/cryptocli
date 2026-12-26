@@ -5,6 +5,7 @@ import (
 	"github.com/spf13/pflag"
 	"io"
 	"log"
+	"math"
 	"github.com/tehmoon/errors"
 	"bufio"
 	"regexp"
@@ -49,6 +50,7 @@ func (m *Byte) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -117,6 +119,7 @@ var ByteReaderCallbackMessage = func(reader *ChannelReader) (ByteReaderCallback)
 
 var ByteReaderCallbackDelim = func(reader io.Reader, delim *regexp.Regexp) (ByteReaderCallback) {
 	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(nil, math.MaxInt)
 
 	// Use a split function to split and advance from the byte stream
 	// If there is nothing to match, more data is asked.
@@ -218,7 +221,7 @@ func NewByte() (Module) {
 
 func (m *Byte) SetFlagSet(fs *pflag.FlagSet, args []string) {
 	fs.IntVar(&m.messageSize, "message-size", -1, "Split stream into messages of byte length. Mutually exclusive with \"--delimiter\"")
-	fs.StringVar(&m.delimFlag, "delimiter", "", "Split stream into messages delimited by specified by the regexp delimiter. Mutually exclusive with \"--message-size\"")
+	fs.StringVar(&m.delimFlag, "delimiter", "", "Split stream into messages after each match of the regexp, which is kept. Mutually exclusive with \"--message-size\"")
 	fs.IntVar(&m.skipMessages, "skip-messages", 0, "Skip x messages after splitting")
 	fs.IntVar(&m.maxMessages, "max-messages", 0, "Stream x messages after skipped messages")
 	fs.StringVar(&m.append, "append", "", "Append string to messages")

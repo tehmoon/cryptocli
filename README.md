@@ -34,7 +34,7 @@ connected to separate pipelines.
 Run it on docker:
 
 ```
-docker run --rm tehmoon/cryptocli
+docker run --rm tehmoon/cryptocli -h
 ```
 
 Find executables in the [release page](https://github.com/tehmoon/cryptocli/releases). They can be older than this documentation, build from source to get everything that is described here:
@@ -47,13 +47,18 @@ go build -o cryptocli .
 
 ## CAVEATS
 
+- The exit status is 0 even when a module fails: a refused connection, a wrong password, a file that cannot be written. Read the logs
 - The Elasticsearch modules are written for Elasticsearch 7.x
+- `write-elasticsearch` reads `{"_index": "", "_id": "", "_source": {}}` documents unless `--raw` is set. Only `_source` is required
 - `http` does not follow redirects unless `--max-redirects` is set
 - `http-server` only answers `GET` requests, and `POST` on `/` with `--file-upload`
 - `fork` runs the program with an empty environment and does not show its stderr
-- `byte --delimiter` stops with an error when there is no delimiter for 64KiB
+- `byte --delimiter` keeps everything in memory until the next delimiter. One of variable length, `,+` for example, can be cut in two
+- `tcp` closes the connection as soon as its input ends, before the answer if it is late
+- The `tcp`, `tls` and `websocket` modules, clients and servers, close a connection that receives nothing for `--read-timeout`, even while they send
 - `--connect-timeout` stops counting as soon as the previous module opens a stream, which most of them do when they start
 - `aes-gcm` cannot tell when the end of the data has been cut off
+- The Docker image has no CA certificates and no `/tmp`: it cannot verify a TLS server, and `unzip` does not work
 
 ## Contributing
 
@@ -171,7 +176,7 @@ cryptocli --multi-streams \
   -- read-file --path './{{ index .url }}'
 ```
 
-Start an HTTP server and write files depending on remote-addr
+Start an HTTP server and write files depending on remote-addr. The directory has to exist
 
 ```
 cryptocli --multi-streams \
@@ -191,7 +196,7 @@ cryptocli  --multi-streams \
 
 ### Metadata Modules
 
-When the metadata has the same name as a flag that is a template, it is the template itself, not its result.
+When the metadata has the same name as a flag that is a template, it is the template itself, not its result, except for `decrypt`.
 
 #### tls
 
@@ -303,7 +308,7 @@ curl \
   --resolve www.google.com:8080:127.0.0.1
 ```
 
-Save the CA certificate and key somewhere and if you need to re-use the same CA, use the `--ca-cert` and `--ca-key` arguments.
+The CA certificate and key are printed in the logs. Save the certificate and pass it to curl with `--cacert`. To use the same CA next time, save both and use the `--ca-cert` and `--ca-key` arguments.
 
 ### Websocket reverse shell
 
@@ -313,7 +318,8 @@ cryptocli \
   --multi-streams \
   -- fork sh \
   -- websocket-server \
-    --addr :8080
+    --addr :8080 \
+    --read-timeout 10h
 ```
 
 client:
@@ -328,7 +334,7 @@ cryptocli \
 
 Tip: Add some `aes-gcm` module to make it end-to-end encrypted!
 
-### Stdin -> tcp-server -> stdout with line buffering
+### Stdin -> tcp-server -> stdout
 
 ```
 cryptocli \
@@ -358,7 +364,7 @@ cryptocli \
     --mode 0600
 ```
 
-### tcp-server -> http: proxy tcp to http
+### tcp-server -> http: send a web page to every tcp client
 
 ```
 cryptocli \
@@ -388,7 +394,7 @@ curl \
   -v
 ```
 
-### tls -> tcp -> tcp-server -> http: proxy http with tls to http
+### tls -> tcp -> tcp-server -> http: send a web page over tls
 
 ```
 cryptocli \
@@ -406,8 +412,11 @@ cryptocli \
 ```
 curl \
   -k \
+  --http0.9 \
   https://localhost:8080
 ```
+
+`--http0.9` because `http` outputs the body only, without the headers.
 
 ### http -> ( tee -> dgst -> hex -> stdout ) -> write-file
 
@@ -445,7 +454,7 @@ Creates a JSON data structure like this:
 ```
 {
   "@timestamp": "2019-06-16T13:38:01.488366-04:00",
-  "message": "9"
+  "message": "9\n"
 }
 ```
 
@@ -518,7 +527,7 @@ List of all modules:
 	aes-gcm: AES-GCM encryption/decryption
 	base64: Base64 decode or encode
 	byte: Byte manipulation module
-	dgst: Dgst decode or encode
+	dgst: Hash the data, outputs raw bytes
 	env: Read an environment variable
 	fork: Start a program and attach stdin and stdout to the pipeline
 	gunzip: Gunzip de-compress
@@ -565,7 +574,7 @@ Usage of module "base64":
 ```
 Usage of module "byte":
       --append string       Append string to messages
-      --delimiter string    Split stream into messages delimited by specified by the regexp delimiter. Mutually exclusive with "--message-size"
+      --delimiter string    Split stream into messages after each match of the regexp, which is kept. Mutually exclusive with "--message-size"
       --max-messages int    Stream x messages after skipped messages
       --message-size int    Split stream into messages of byte length. Mutually exclusive with "--delimiter" (default -1)
       --prepend string      Prepend string to messages
@@ -601,7 +610,7 @@ Usage of module "http":
       --max-redirects int       Maximum redirects
       --method string           HTTP Verb (default "GET")
       --password string         Specify the required password for basic auth
-      --read-timeout duration   Read timeout for the tcp connection (default 15s)
+      --read-timeout duration   Time limit for the whole request, body included (default 15s)
       --show-client-headers     Show client headers in the logs
       --show-server-headers     Show server headers in the logs
       --url string              HTTP server to connect to
@@ -729,13 +738,13 @@ Usage of module "write-elasticsearch":
       --create                    Fail if the document ID already exists
       --flush-interval duration   Max interval duration between two bulk requests (default 5s)
       --index string              Default index to write to. Uses "_index" if found in input
-      --raw                       Use the json as the _source directly, automatically generating ids. Expects "--index" to be present
+      --raw                       Save each message as a string in the "message" field with a "@timestamp", automatically generating ids. Expects "--index" to be present
       --server string             Specify elasticsearch server to query (default "http://localhost:9200")
 ```
 ```
 Usage of module "write-file":
       --append        Append data instead of truncating when writting
-      --mode uint32   Set file's mode if created when writting (default 416)
+      --mode uint32   Set file's mode if created when writting, octal needs a leading 0 (default 416)
       --path string   Metadata template for file path
 ```
 ```
