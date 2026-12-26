@@ -38,6 +38,7 @@ func (m Base64) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 					wg.Wait()
@@ -57,6 +58,7 @@ func (m Base64) Init(in, out chan *Message, global *GlobalFlags) (error) {
 							}
 						}
 
+						wg.Add(2)
 						if m.decode {
 							go startBase64Decode(cb, mc, wg)
 						} else if m.encode {
@@ -93,7 +95,6 @@ func startBase64Decode(cb MessageChannelFunc, mc *MessageChannel, wg *sync.WaitG
 
 	outc := mc.Channel
 
-	wg.Add(2)
 	go func() {
 		for payload := range inc {
 			_, err := writer.Write(payload)
@@ -116,6 +117,7 @@ func startBase64Decode(cb MessageChannelFunc, mc *MessageChannel, wg *sync.WaitG
 			log.Println(err.Error())
 		}
 
+		reader.Close()
 		close(outc)
 		wg.Done()
 	}()
@@ -129,7 +131,6 @@ func startBase64Encode(cb MessageChannelFunc, mc *MessageChannel, wg *sync.WaitG
 
 	outc := mc.Channel
 
-	wg.Add(2)
 	go func() {
 		b64w := base64.NewEncoder(base64.StdEncoding, writer)
 

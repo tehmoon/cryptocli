@@ -494,6 +494,7 @@ func (m *HTTPServer) Init(in, out chan *Message, global *GlobalFlags) (error) {
 		close(connc)
 
 		for _, mc := range mcs {
+			mc.Start(nil)
 			close(mc.Channel)
 		}
 

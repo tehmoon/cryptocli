@@ -29,6 +29,7 @@ func (m Gzip) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -49,6 +50,7 @@ func (m Gzip) Init(in, out chan *Message, global *GlobalFlags) (error) {
 							}
 						}
 
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 						go func() {
 							buff := bytes.NewBuffer(nil)
@@ -68,6 +70,10 @@ func (m Gzip) Init(in, out chan *Message, global *GlobalFlags) (error) {
 
 									mc.Channel <- CopyResetBuffer(buff)
 								}
+
+								// Write the footer
+								gzipWriter.Close()
+								mc.Channel <- CopyResetBuffer(buff)
 
 								close(mc.Channel)
 								DrainChannel(inc, nil)

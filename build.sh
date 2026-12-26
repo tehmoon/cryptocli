@@ -27,12 +27,12 @@ compile() {
 	local DEST="cryptocli-${GOOS}-${GOARCH}"
 	local BIN="cryptocli"
 
+	CGO_ENABLED=0 \
 	GOPATH=${GOPATH} \
 	GOOS=${GOOS} \
 	GOARCH=${GOARCH} \
 	go build \
-		-tags netgo \
-		-ldflags "-X 'main.VERSION=${VERSION}' -extldflags '-static' -s -w"
+		-ldflags "-X 'main.VERSION=${VERSION}' -s -w"
 
 	echo "Done compiling for ${GOOS} ${GOARCH}"
 

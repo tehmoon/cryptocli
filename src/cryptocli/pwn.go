@@ -49,6 +49,7 @@ func (m *Pwn) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -240,7 +241,7 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 				flags.MaxConcurrentStreams = int(maxConcurrentStreams)
 
 				if flags.MaxConcurrentStreams < 1 {
-					err = errors.Errorf("Flag %q cannot be less than 1\n", "max-concurrent-streams", call.CallerLocation())
+					err = errors.Errorf("Flag %q cannot be less than 1 in %s\n", "max-concurrent-streams", call.CallerLocation())
 					log.Println(err.Error())
 					return otto.UndefinedValue()
 				}
@@ -288,6 +289,7 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 					switch message.Type {
 						case MessageTypeTerminate:
 							if ! init {
+								pmc.Start(nil)
 								close(pmc.Channel)
 							}
 							wg.Wait()
@@ -494,8 +496,8 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 		}
 
 		payload := make([]byte, first)
-		n, err := reader.Read(payload)
-		if err != nil && err != io.EOF {
+		n, err := io.ReadFull(reader, payload)
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			err = errors.Wrapf(err, "Error reading from pipe in %s\n", call.CallerLocation())
 			log.Println(err.Error())
 			return otto.UndefinedValue()
@@ -513,6 +515,7 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 		defer close(cancel)
 
 		_, err := vm.Call("start", nil, metadata)
+		go DrainChannel(inc, nil) // start can return before the end of the input
 		if err != nil {
 			err = errors.Wrap(err, "Error calling start function")
 			log.Println(err.Error())

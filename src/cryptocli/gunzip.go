@@ -31,6 +31,7 @@ func (m *Gunzip) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -53,6 +54,7 @@ func (m *Gunzip) Init(in, out chan *Message, global *GlobalFlags) (error) {
 
 						reader, writer := io.Pipe()
 
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 						go func() {
 							defer wg.Done()
@@ -80,6 +82,7 @@ func (m *Gunzip) Init(in, out chan *Message, global *GlobalFlags) (error) {
 							go func() {
 								defer wg.Done()
 								defer close(outc)
+								defer reader.Close()
 
 								gzipReader, err := gzip.NewReader(reader)
 								if err != nil {

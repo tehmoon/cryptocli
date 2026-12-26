@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	MODULELIST.Register("dgst", "Dgst decode or encode", NewDgst)
+	MODULELIST.Register("dgst", "Hash the data, outputs raw bytes", NewDgst)
 }
 
 type Dgst struct {
@@ -86,6 +86,7 @@ func (m *Dgst) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -107,6 +108,7 @@ func (m *Dgst) Init(in, out chan *Message, global *GlobalFlags) (error) {
 						}
 
 						hash := m.hash.New()
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 
 						go func() {

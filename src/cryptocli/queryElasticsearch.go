@@ -119,6 +119,7 @@ func (m *QueryElasticsearch) Init(in, out chan *Message, global *GlobalFlags) (e
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -139,6 +140,7 @@ func (m *QueryElasticsearch) Init(in, out chan *Message, global *GlobalFlags) (e
 							}
 						}
 
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 						go func() {
 							defer wg.Done()
@@ -415,7 +417,7 @@ func QueryElasticsearchDoSearch(args *QueryElasticsearchFuncArgs, outc chan []by
 			return ts, errors.Wrap(err, "Un-excepted error marshaling hit")
 		}
 
-		outc <- payload
+		outc <- append(payload, '\n')
 
 		counter++
 	}
@@ -452,7 +454,7 @@ func QueryElasticsearchDoSearch(args *QueryElasticsearchFuncArgs, outc chan []by
 				return ts, errors.Wrap(err, "Un-excepted error marshaling hit")
 			}
 
-			outc <- payload
+			outc <- append(payload, '\n')
 
 			counter++
 		}
@@ -539,7 +541,7 @@ func QueryElasticsearchDoAggregation(args *QueryElasticsearchFuncArgs, outc chan
 			return ts, errors.Wrap(err, "Aggregations results are empty")
 		}
 
-		outc <- payload
+		outc <- append(payload, '\n')
 	}
 
 	return ts, nil

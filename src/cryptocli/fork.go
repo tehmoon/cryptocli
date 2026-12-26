@@ -45,6 +45,7 @@ func (m *Fork) Init(in, out chan *Message, global *GlobalFlags) (error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 					wg.Wait()
@@ -64,6 +65,7 @@ func (m *Fork) Init(in, out chan *Message, global *GlobalFlags) (error) {
 							}
 						}
 
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 						go func() {
 							defer wg.Done()
@@ -79,6 +81,7 @@ func (m *Fork) Init(in, out chan *Message, global *GlobalFlags) (error) {
 							if err != nil {
 								err = errors.Wrap(err, "Error creating pipes for stdin in fork module")
 								log.Println(err.Error())
+								close(outc)
 								DrainChannel(inc, nil)
 								return
 							}
@@ -87,6 +90,7 @@ func (m *Fork) Init(in, out chan *Message, global *GlobalFlags) (error) {
 							if err != nil {
 								err = errors.Wrap(err, "Error creating pipes for stdout in fork module")
 								log.Println(err.Error())
+								close(outc)
 								DrainChannel(inc, nil)
 								return
 							}

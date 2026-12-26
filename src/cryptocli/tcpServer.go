@@ -38,7 +38,7 @@ func tcpServerHandler(conn net.Conn, m *TCPServer, relay *TCPServerRelayer) {
 	defer conn.Close()
 
 	mc.Start(map[string]interface{}{
-		"local-addr": conn.RemoteAddr().String(),
+		"local-addr": conn.LocalAddr().String(),
 		"remote-addr": conn.RemoteAddr().String(),
 		"addr": m.addr,
 	})
@@ -47,7 +47,7 @@ func tcpServerHandler(conn net.Conn, m *TCPServer, relay *TCPServerRelayer) {
 	outc := mc.Channel
 	defer close(outc)
 
-	log.Printf("Client %q is connected\n", conn.LocalAddr().String())
+	log.Printf("Client %q is connected\n", conn.RemoteAddr().String())
 	go func(conn net.Conn, inc chan []byte) {
 		defer conn.Close()
 
@@ -306,6 +306,7 @@ func (m *TCPServer) Init(in, out chan *Message, global *GlobalFlags) (error) {
 		close(connc)
 
 		for _, mc := range mcs {
+			mc.Start(nil)
 			close(mc.Channel)
 		}
 

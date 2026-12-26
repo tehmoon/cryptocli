@@ -28,7 +28,7 @@ type TCP struct {
 func (m *TCP) SetFlagSet(fs *pflag.FlagSet, args []string) {
 	fs.StringVar(&m.addr, "addr", "", "Tcp address to connect to")
 	fs.StringVar(&m.servername, "tls", "", "Use TLS with servername in client hello")
-	fs.BoolVar(&m.insecure, "insecure", false, "Don't verify certificate chain when \"--servername\" is set")
+	fs.BoolVar(&m.insecure, "insecure", false, "Don't verify the certificate chain. Uses TLS even without \"--tls\"")
 	fs.DurationVar(&m.readTimeout, "read-timeout", 3 * time.Second, "Read timeout for the tcp connection")
 }
 
@@ -62,6 +62,7 @@ func (m *TCP) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 

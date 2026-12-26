@@ -48,7 +48,7 @@ func websocketServerUpgrade(m *WebsocketServer, conn *websocket.Conn, req *http.
 		"url": req.URL.String(),
 		"headers": req.Header,
 		"host": req.Host,
-		"remote-addr": conn.RemoteAddr(),
+		"remote-addr": conn.RemoteAddr().String(),
 		"request-uri": req.RequestURI,
 		"addr": m.addr,
 	})
@@ -338,6 +338,7 @@ func (m *WebsocketServer) Init(in, out chan *Message, global *GlobalFlags) (erro
 		close(connc)
 
 		for _, mc := range mcs {
+			mc.Start(nil)
 			close(mc.Channel)
 		}
 

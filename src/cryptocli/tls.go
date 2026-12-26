@@ -50,11 +50,9 @@ func tlsHandler(conn net.Conn, m *TLS, relay *TLSRelayer) {
 	mc, cb, wg := relay.MessageChannel, relay.Callback, relay.Wg
 	defer wg.Done()
 
-	log.Printf("Client %q is connected\n", conn.LocalAddr().String())
+	log.Printf("Client %q is connected\n", conn.RemoteAddr().String())
 
 	wrapper := NewTLSWrapper(conn)
-
-	log.Printf("New connection accepted from %s\n", wrapper.LocalAddr())
 
 	var inc chan []byte
 	var decrypt bool
@@ -62,7 +60,7 @@ func tlsHandler(conn net.Conn, m *TLS, relay *TLSRelayer) {
 	config := &tls.Config{
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (config *tls.Config, err error) {
 			metadata := map[string]interface{}{
-				"local-addr": conn.RemoteAddr().String(),
+				"local-addr": conn.LocalAddr().String(),
 				"remote-addr": conn.RemoteAddr().String(),
 				"addr": m.addr,
 				"servername": hello.ServerName,
@@ -153,6 +151,8 @@ func tlsHandler(conn net.Conn, m *TLS, relay *TLSRelayer) {
 	if err != nil && err != ErrTLSAbortHandshake {
 		err = errors.Wrap(err, "Error with TLS handshake")
 		log.Println(err.Error())
+		mc.Start(nil) // not done yet when the client does not speak TLS
+		_, inc = cb()
 		close(mc.Channel)
 		wrapper.Close()
 		DrainChannel(inc, nil)
@@ -462,6 +462,7 @@ func (m *TLS) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 		close(connc)
 
 		for _, mc := range mcs {
+			mc.Start(nil)
 			close(mc.Channel)
 		}
 

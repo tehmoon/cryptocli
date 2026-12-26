@@ -37,7 +37,7 @@ func (m *HTTP) SetFlagSet(fs *pflag.FlagSet, args []string) {
 	fs.BoolVar(&m.showServerHeaders, "show-server-headers", false, "Show server headers in the logs")
 	fs.StringVar(&m.url, "url", "", "HTTP server to connect to")
 	fs.BoolVar(&m.insecure, "insecure", false, "Don't verify the tls certificate chain")
-	fs.DurationVar(&m.readTimeout, "read-timeout", 15 * time.Second, "Read timeout for the tcp connection")
+	fs.DurationVar(&m.readTimeout, "read-timeout", 15 * time.Second, "Time limit for the whole request, body included")
 	fs.StringVar(&m.method, "method", "GET", "HTTP Verb")
 	fs.StringArrayVar(&m.headers, "header", make([]string, 0), "Set header in the form of \"header: value\"")
 	fs.BoolVar(&m.data, "data", false, "Read data from the stream and send it before reading the response")
@@ -79,6 +79,7 @@ func (m *HTTP) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -236,14 +237,15 @@ func httpStartHandler(m *HTTP, cb MessageChannelFunc, mc *MessageChannel,  wg *s
 	}
 
 	resp, err := client.Do(req)
-	if m.showServerHeaders {
-		ShowHTTPServerHeaders(resp.Header)
-	}
 	if err != nil {
 		err = errors.Wrap(err, "Error sending request")
 		cancel <- err
 		close(cancel)
 		return
+	}
+
+	if m.showServerHeaders {
+		ShowHTTPServerHeaders(resp.Header)
 	}
 
 	log.Printf("Response status is %q\n", resp.Status)
@@ -269,21 +271,10 @@ func NewHTTP() (Module) {
 }
 
 func httpCreateTransport(insecure bool) (http.RoundTripper) {
-	var (
-		tr = &http.Transport{}
-		rt = http.DefaultTransport
-	)
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = httpCreateTLSConfig(insecure)
 
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if ok {
-		*tr = *transport
-
-		tr.TLSClientConfig = httpCreateTLSConfig(insecure)
-
-		rt = tr
-	}
-
-	return rt
+	return tr
 }
 
 func httpCreateTLSConfig(insecure bool) (config *tls.Config) {

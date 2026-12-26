@@ -34,14 +34,31 @@ connected to separate pipelines.
 Run it on docker:
 
 ```
-docker run --rm tehmoon/cryptocli
+docker run --rm tehmoon/cryptocli -h
 ```
 
-Find executables in the [release page](https://github.com/tehmoon/cryptocli/releases)
+Find executables in the [release page](https://github.com/tehmoon/cryptocli/releases). They can be older than this documentation, build from source to get everything that is described here:
+
+```
+git clone https://github.com/tehmoon/cryptocli
+cd cryptocli/src/cryptocli
+go build -o cryptocli .
+```
 
 ## CAVEATS
 
-- Elasticsearch modules are compatible > 7.x
+- The exit status is 0 even when a module fails: a refused connection, a wrong password, a file that cannot be written. Read the logs
+- The Elasticsearch modules are written for Elasticsearch 7.x
+- `write-elasticsearch` reads `{"_index": "", "_id": "", "_source": {}}` documents unless `--raw` is set. `_source` is required, and `_index` when `--index` is not set
+- `http` does not follow redirects unless `--max-redirects` is set
+- `http-server` only answers `GET` requests, and `POST` on `/` with `--file-upload`
+- `fork` runs the program with an empty environment and does not show its stderr
+- `byte --delimiter` keeps everything in memory until the next delimiter. One of variable length, `,+` for example, can be cut in two
+- `tcp` closes the connection as soon as its input ends, before the answer if it is late
+- `tcp`, `tcp-server` and `tls` close a connection that receives nothing for `--read-timeout`, even while they send. `websocket` and `websocket-server` stop reading it
+- `--connect-timeout` stops counting as soon as the previous module opens a stream, which most of them do when they start
+- `aes-gcm` cannot tell when the end of the data has been cut off
+- The Docker image has no CA certificates and no `/tmp`: it cannot verify a TLS server, and `unzip` does not work
 
 ## Contributing
 
@@ -50,7 +67,7 @@ All PR are welcome!
 If you have an idea, feature request, bug, please file an issue!
 
 
-## New pwn module!
+## The pwn module
 
 This super exciting module enables scripting in Go!
 
@@ -58,21 +75,22 @@ It does this using [otto](https://github.com/robertkrimen/otto).
 
 You will need a `start` function that is the main loop for the module. The pipeline stops when the function terminates.
 
-Anytime the return value will be `undefined` it means that it failed.
+When a function that returns something returns `undefined`, it failed and the reason is in the logs. `log`, `sleep`, `writeToPipe` and `pipe` always return `undefined`.
 
 Here's a list of builtins:
 
   - fromJSON (string) (object): json deserialize
-  - toJSON (object) (string): json serialize
-  - read (integer) (string): Read x bytes from input
-  - readline () (string): Read line from input
-  - write(string): Write string to the output 
+  - toJSON (object) (string): json serialize. Only objects, not arrays nor strings
+  - read (integer) (string): Read x bytes from input, less if the input ends
+  - readline () (string): Read line from input, without the new line
+  - readMessage () (string): Read the next chunk from input, whatever its size
+  - write(string) (boolean): Write string to the output
   - sleep(integer): Sleep for x seconds
   - log(string): Log the string to stderr
-  - readToPipe(string): The first argument is the pipeline definition. It returns a string that is all the data from that pipeline.
+  - readFromPipe(string) (string): The first argument is the pipeline definition. It returns a string that is all the data from that pipeline.
   - writeToPipe(string, string): The first argument is the pipeline definition, the second is the string to be written to that pipeline.
-  - pipe(string, string): Start a new pipeline. The first argument is the pipeline definition. The second argument is the name of the callback that will be executed. In that callback, all attempt to read and write will do this on the new pipeline, not the parent. If the callback is omited, the pipe will patch the pipeline to the current pipeline, blocking execution until done. Note that after that, the pipeline will be empty and no read/write can be done
-  - regexp(string, string, string): Use the go regexp package to perform regular expression and replace. The first parameter is the regexp. The second one is the string to read from, and the third one is the replace string. It returns a string that is the result of the replace.
+  - pipe(string, string, object): Start a new pipeline. The first argument is the pipeline definition. The second argument is the name of the callback that will be executed. In that callback, all attempt to read and write will do this on the new pipeline, not the parent. If the callback is omited, the pipe will patch the pipeline to the current pipeline, blocking execution until done. Note that after that, the pipeline will be empty and no read/write can be done. The third argument is optional and sets the options of the new pipeline: `{"multi-streams": true, "max-concurrent-streams": 10}`
+  - regexp(string, string, string) (string): Use the go regexp package to perform regular expression and replace. The first parameter is the regexp. The second one is the string to read from, and the third one is the replace string. It returns a string that is the result of the replace.
 
 ### Example:
 
@@ -123,11 +141,23 @@ As you can see, it's pretty awesome :)
 
 ## Metadata
 
-Metadata is a new addition where modules when they send channels, add metadata about the current state.
+When modules open a stream, they can add metadata about the current state.
 
-It's using [go templates](https://godoc.org/text/template) and you can use it with some flags as long as the previous chained module will send some metadata. For example, it is possible to add a `path` template when writing a file so you can have one file per channel.
+It's using [go templates](https://godoc.org/text/template) and you can use it with some flags as long as the previous chained module sends some metadata. For example, it is possible to add a `path` template when writing a file so you can have one file per stream.
 
-Right now, the implementation is really naive, you cannot get metadata for other modules than the previous one.
+The flags that are templates:
+
+  - `env`: `--var`
+  - `http`, `websocket`: `--url`
+  - `query-elasticsearch`: `--index`, `--from`, `--to`, `--aggregation`, `--timestamp-field`
+  - `read-file`, `write-file`: `--path`
+  - `read-s3`, `write-s3`: `--path`, `--bucket`
+  - `tcp`: `--addr`, `--tls`
+  - `write-elasticsearch`: `--index`
+
+`tls --decrypt` is a template too, but it uses the metadata of the `tls` module itself.
+
+You cannot get metadata for other modules than the previous one.
 
 ### Metadata Examples
 
@@ -146,7 +176,7 @@ cryptocli --multi-streams \
   -- read-file --path './{{ index .url }}'
 ```
 
-Start an HTTP server and write files depending on remote-addr
+Start an HTTP server and write files depending on remote-addr. The directory has to exist
 
 ```
 cryptocli --multi-streams \
@@ -166,7 +196,11 @@ cryptocli  --multi-streams \
 
 ### Metadata Modules
 
+When the metadata has the same name as a flag that is a template, it is the template itself, not its result, except for `decrypt`.
+
 #### tls
+
+`decrypt` is not available in the `--decrypt` flag.
 
 ```
 "local-addr": string
@@ -174,6 +208,7 @@ cryptocli  --multi-streams \
 "addr": string
 "servername": string
 "port": int
+"decrypt": bool
 ```
 
 #### http-server
@@ -181,7 +216,7 @@ cryptocli  --multi-streams \
 ```
 "redirect-to": string
 "url": string
-"headers": []string
+"headers": map[string][]string
 "host": string
 "remote-addr": string
 "request-uri": string
@@ -224,7 +259,7 @@ cryptocli  --multi-streams \
 
 ```
 "url": string
-"headers": []string
+"headers": map[string][]string
 "host": string
 "remote-addr": string
 "request-uri": string
@@ -254,12 +289,12 @@ cryptocli  --multi-streams \
 
 ### Alternate between tls bypass and interception
 
-The `--decrypt` flag has a `rand` function that uses `math/rand.Int63n` function.
+The `--decrypt` flag has a `rand` function that returns a random number from 0 to its argument, included.
 
 ```
 cryptocli --multi-streams \
   -- tls \
-    --decrypt "{{ (rand 1) gt 0 }}" \
+    --decrypt '{{ gt (rand 1) 0 }}' \
     --listen :8080 \
   -- tcp \
     --tls '{{ if .decrypt }}{{.servername}}{{ end }}' \
@@ -273,7 +308,7 @@ curl \
   --resolve www.google.com:8080:127.0.0.1
 ```
 
-Save the CA certificate and key somewhere and if you need to re-use the same CA, use the `--ca-cert` and `--ca-key` arguments.
+The CA certificate and key are printed in the logs. Add the certificate to the ones that curl trusts. To use the same CA next time, save both and use the `--ca-cert` and `--ca-key` arguments.
 
 ### Websocket reverse shell
 
@@ -283,7 +318,8 @@ cryptocli \
   --multi-streams \
   -- fork sh \
   -- websocket-server \
-    --addr :8080
+    --addr :8080 \
+    --read-timeout 10h
 ```
 
 client:
@@ -292,16 +328,16 @@ cryptocli \
   -- stdin \
   -- websocket \
     --url ws://localhost:8080 \
-    --read-timeout 10h 
+    --read-timeout 10h \
   -- stdout
 ```
 
 Tip: Add some `aes-gcm` module to make it end-to-end encrypted!
 
-### Stdin -> tcp-server -> stdout with line buffering
+### Stdin -> tcp-server -> stdout
 
 ```
-cryptocli -- \
+cryptocli \
   -- stdin \
   -- tcp-server \
     --listen :8080 \
@@ -321,14 +357,14 @@ cryptocli \
 
 ```
 cryptocli \
-  -- http --url https://google.com \
+  -- http --url https://www.google.com \
   -- upper \
   -- write-file \
     --path /tmp/google.com \
     --mode 0600
 ```
 
-### tcp-server -> http: proxy tcp to http
+### tcp-server -> http: send a web page to every tcp client
 
 ```
 cryptocli \
@@ -342,7 +378,7 @@ cryptocli \
 ### tcp-server -> tcp --tls: tcp proxy to tls
 
 ```
-cryptocli 
+cryptocli \
   --multi-streams \
   -- tcp-server \
     --listen :8080 \
@@ -358,7 +394,7 @@ curl \
   -v
 ```
 
-### http-server with tls -> http: proxy http with tls to http
+### tls -> tcp -> tcp-server -> http: send a web page over tls
 
 ```
 cryptocli \
@@ -376,23 +412,25 @@ cryptocli \
 ```
 curl \
   -k \
+  --http0.9 \
   https://localhost:8080
 ```
 
-### http -> ( tee -> dgst -> hex -> stdout ) , file
+`--http0.9` because `http` outputs the body only, without the headers.
+
+### http -> ( tee -> dgst -> hex -> stdout ) -> write-file
 
 ```
 cryptocli \
   -- http \
-    --url https://google.com \
+    --url https://www.google.com \
   -- tee \
     --pipe "dgst --algo sha256 -- hex --encode -- stdout" \
-  -- file \
-    --path /tmp/blih \
-    --write
+  -- write-file \
+    --path /tmp/blih
 ```
 
-### stdin -> aes-gcm encrypt -> tcp-server -> aes-gcm decryt -> stdout: setup a tcp-server with aes-gcm encryption
+### stdin -> aes-gcm encrypt -> tcp-server -> aes-gcm decrypt -> stdout: setup a tcp-server with aes-gcm encryption
 
 ```
 pwd=DEADBEEF ./cryptocli \
@@ -406,17 +444,17 @@ pwd=DEADBEEF ./cryptocli \
   -- aes-gcm \
     --decrypt \
     --password-in "env --var pwd" \
-  -- stdou
+  -- stdout
 ```
 
-### stdin -> byte -> elasticsearch-put -> stdout: save each line in elasticsearch
+### stdin -> byte -> write-elasticsearch -> stdout: save each line in elasticsearch
 
 Creates a JSON data structure like this:
 
 ```
 {
   "@timestamp": "2019-06-16T13:38:01.488366-04:00",
-  "message": "9"
+  "message": "9\n"
 }
 ```
 
@@ -428,7 +466,7 @@ seq 1 10 | \
 cryptocli \
   -- stdin \
   -- byte \
-    --delimiter $'\n'
+    --delimiter $'\n' \
   -- write-elasticsearch \
     --index bluh \
     --server http://localhost:9200 \
@@ -436,7 +474,7 @@ cryptocli \
   -- stdout
 ```
 
-### elasticsearch-get -> fork -> elasticsearch-put -> stdout: query elasticsearch for the last 15 minutes then stream and save the data to another custer with new \_id, \_type  and \_index
+### query-elasticsearch -> fork -> write-elasticsearch -> stdout: query elasticsearch for the last 15 minutes then stream and save the data to another cluster with new \_id, \_type and \_index
 
 ```
 cryptocli \
@@ -447,11 +485,8 @@ cryptocli \
     --tail \
   -- fork jq \
     --unbuffered \
-    -cr '
-      del(._id) |
-      del(._type) |
-      del(._index)' \
-  -- elasticsearch-put \
+    -cr 'del(._id, ._type, ._index)' \
+  -- write-elasticsearch \
     --server http://localhost:9200 \
     --index blih \
   -- stdout
@@ -459,17 +494,15 @@ cryptocli \
 
 Remove the `fork` module or change it if you want to copy the index to another cluster without any changes.
 
-### Create a tcp server -> pwn module
+### null -> pwn: run a script
 
-See javascript file at the beginning of the documentation
+See the javascript file at the beginning of the documentation. It starts its own tcp-server.
 
 ```
-  cryptocli \
-    -- tcp-server \
-      --listen :8080 \
-      --read-timeout 10h \
-    -- pwn \
-      --file-pipe "read-file --path test.js"
+cryptocli \
+  -- null \
+  -- pwn \
+    --file-pipe "read-file --path test.js"
 ```
 
 ## Usage
@@ -480,9 +513,7 @@ By setting the help flags to each module:
 cryptocli -- http -h -- tcp
 ```
 
-It will stop and show the help until there are no help flags remaining. 
-
-```
+It will stop and show the help until there are no help flags remaining.
 
 ### Cryptocli
 
@@ -493,87 +524,97 @@ Usage of ./src/cryptocli/cryptocli: [options] -- <module> [options] -- <module> 
       --std                          Read from stdin and writes to stdout instead of setting both modules
       --version                      Show version and exits
 List of all modules:
-  fork: Start a program and attach stdin and stdout to the pipeline
-  gzip: Gzip compress
-  read-s3: Read a file from s3
-  tee: Create a new one way pipeline to copy the data over
-  aes-gcm: AES-GCM encryption/decryption
-  dgst: Dgst decode or encode
-  tcp: Connects to TCP
-  write-elasticsearch: Insert to elasticsearch from JSON
-  env: Read an environment variable
-  http-server: Create an http web webserver
-  http: Makes HTTP requests
-  null: Discard all incoming data
-  query-elasticsearch: Send query to elasticsearch cluster and output result in json line
-  tcp-server: Listens TCP and wait for a single connection to complete
-  websocket-server: Create an http websocket server
-  write-s3: uploads a file to s3
-  byte: Byte manipulation module
-  read-file: Read file from filesystem
-  stdin: Reads from stdin
-  websocket: Connect using the websocket protocol
-  unzip: Buffer the zip file to disk and read selected file patterns.
-  gunzip: Gunzip de-compress
-  lower: Lowercase all ascii characters
-  stdout: Writes to stdout
-  tls: TLS Server
-  write-file: Writes to a file.
-  base64: Base64 decode or encode
-  hex: Hex encoding/decoding
-  pwn: Start a javascript VM to control input/output
-  upper: Uppercase all ascii characters
+	aes-gcm: AES-GCM encryption/decryption
+	base64: Base64 decode or encode
+	byte: Byte manipulation module
+	dgst: Hash the data, outputs raw bytes
+	env: Read an environment variable
+	fork: Start a program and attach stdin and stdout to the pipeline
+	gunzip: Gunzip de-compress
+	gzip: Gzip compress
+	hex: Hex encoding/decoding
+	http: Makes HTTP requests
+	http-server: Create an http web webserver
+	lower: Lowercase all ascii characters
+	null: Discard all incoming data
+	pwn: Start a javascript VM to control input/output
+	query-elasticsearch: Send query to elasticsearch cluster and output result in json line
+	read-file: Read file from filesystem
+	read-s3: Read a file from s3
+	stdin: Reads from stdin
+	stdout: Writes to stdout
+	tcp: Connects to TCP
+	tcp-server: Listens TCP and wait for a single connection to complete
+	tee: Create a new one way pipeline to copy the data over
+	tls: TLS Server
+	unzip: Buffer the zip file to disk and read selected file patterns.
+	upper: Uppercase all ascii characters
+	websocket: Connect using the websocket protocol
+	websocket-server: Create an http websocket server
+	write-elasticsearch: Insert to elasticsearch from JSON
+	write-file: Writes to a file.
+	write-s3: uploads a file to s3
 ```
 
 ### Modules
 
 ```
-Usage of module "fork":
-```
-```
-Usage of module "gzip":
-```
-```
-Usage of module "read-s3":
-      --bucket string   Specify the bucket name using metadata
-      --path string     Object path using metadata
-```
-```
-Usage of module "tee":
-      --pipe string   Pipeline definition
-```
-```
 Usage of module "aes-gcm":
       --128                  128 bits key (default true)
-      --256                  256 bits key
+      --256                  256 bits key, takes precedence over "--128"
       --decrypt              Decrypt
       --encrypt              Encrypt
       --password-in string   Pipeline definition to set the password
+```
+```
+Usage of module "base64":
+      --decode   Base64 decode
+      --encode   Base64 encode
+```
+```
+Usage of module "byte":
+      --append string       Append string to messages
+      --delimiter string    Split stream into messages after each match of the regexp, which is kept. Mutually exclusive with "--message-size"
+      --max-messages int    Stream x messages after skipped messages
+      --message-size int    Split stream into messages of byte length. Mutually exclusive with "--delimiter" (default -1)
+      --prepend string      Prepend string to messages
+      --skip-messages int   Skip x messages after splitting
 ```
 ```
 Usage of module "dgst":
       --algo string   Hash algorithm to use: md5, sha1, sha256, sha512, sha3_224, sha3_256, sha3_384, sha3_512, blake2s_256, blake2b_256, blake2b_384, blake2b_512, ripemd160
 ```
 ```
-Usage of module "tcp":
-      --addr string             Tcp address to connect to
-      --insecure                Don't verify certificate chain when "--servername" is set
-      --read-timeout duration   Read timeout for the tcp connection (default 3s)
-      --tls string              Use TLS with servername in client hello
-```
-```
-Usage of module "write-elasticsearch":
-      --bulk-actions int          Max bulk actions when indexing (default 500)
-      --bulk-size int             Max bulk size in bytes when indexing (default 10485760)
-      --create                    Fail if the document ID already exists
-      --flush-interval duration   Max interval duration between two bulk requests (default 5s)
-      --index string              Default index to write to. Uses "_index" if found in input
-      --raw                       Use the json as the _source directly, automatically generating ids. Expects "--index" to be present
-      --server string             Specify elasticsearch server to query (default "http://localhost:9200")
-```
-```
 Usage of module "env":
       --var string   Variable to read from
+```
+```
+Usage of module "fork":
+```
+```
+Usage of module "gunzip":
+```
+```
+Usage of module "gzip":
+```
+```
+Usage of module "hex":
+      --decode   Hexadecimal decode
+      --encode   Hexadecimal encode
+```
+```
+Usage of module "http":
+      --data                    Read data from the stream and send it before reading the response
+      --header stringArray      Set header in the form of "header: value"
+      --insecure                Don't verify the tls certificate chain
+      --max-redirects int       Maximum redirects
+      --method string           HTTP Verb (default "GET")
+      --password string         Specify the required password for basic auth
+      --read-timeout duration   Time limit for the whole request, body included (default 15s)
+      --show-client-headers     Show client headers in the logs
+      --show-server-headers     Show server headers in the logs
+      --url string              HTTP server to connect to
+      --user string             Specify the required user for basic auth
 ```
 ```
 Usage of module "http-server":
@@ -585,24 +626,18 @@ Usage of module "http-server":
       --redirect-to string         Redirect the request to where the download can begin
       --show-client-headers        Show client headers in the logs
       --show-server-headers        Show server headers in the logs
+      --text                       Set headers to show the content as text/plain rather than as an attachment
       --user string                Specify the required user for basic auth
 ```
 ```
-Usage of module "http":
-      --data                    Read data from the stream and send it before reading the response
-      --header stringArray      Set header in the form of "header: value"
-      --insecure                Don't verify the tls certificate chain
-      --max-redirects int       Maximum redirects
-      --method string           HTTP Verb (default "GET")
-      --password string         Specify the required password for basic auth
-      --read-timeout duration   Read timeout for the tcp connection (default 15s)
-      --show-client-headers     Show client headers in the logs
-      --show-server-headers     Show server headers in the logs
-      --url string              HTTP server to connect to
-      --user string             Specify the required user for basic auth
+Usage of module "lower":
 ```
 ```
 Usage of module "null":
+```
+```
+Usage of module "pwn":
+      --file-pipe "read-file --path test.js"   Read content of the file from a pipeline. IE: "read-file --path test.js"
 ```
 ```
 Usage of module "query-elasticsearch":
@@ -624,43 +659,53 @@ Usage of module "query-elasticsearch":
       --to string                Elasticsearch date for lt. Has not effect when "--tail" is used (default "now")
 ```
 ```
-Usage of module "tcp-server":
-      --connect-timeout duration   Max amount of time to wait for a potential connection when pipeline is closing (default 30s)
-      --listen string              Listen on addr:port. If port is 0, random port will be assigned
-      --read-timeout duration      Amout of time to wait reading from the connection (default 15s)
-```
-```
-Usage of module "websocket-server":
-      --addr string                     Listen on an address
-      --close-timeout duration          Timeout to wait for after sending the closure message (default 15s)
-      --connect-timeout duration        Max amount of time to wait for a potential connection when pipeline is closing (default 30s)
-      --header stringArray              Set header in the form of "header: value"
-      --read-headers-timeout duration   Set the amount of time allowed to read request headers. (default 15s)
-      --read-timeout duration           Read timeout for the websocket connection (default 15s)
-      --show-client-headers             Show client headers in the logs
-      --show-server-headers             Show server headers in the logs
-      --text                            Set the websocket message's metadata to text
-```
-```
-Usage of module "write-s3":
-      --bucket string   Specify the bucket name using metadata
-      --path string     Object path using metadata
-```
-```
-Usage of module "byte":
-      --append string       Append string to messages
-      --delimiter string    Split stream into messages delimited by specified by the regexp delimiter. Mutually exclusive with "--message-size"
-      --max-messages int    Stream x messages after skipped messages
-      --message-size int    Split stream into messages of byte length. Mutually exclusive with "--delimiter" (default -1)
-      --prepend string      Prepend string to messages
-      --skip-messages int   Skip x messages after splitting
-```
-```
 Usage of module "read-file":
       --path string   File's path using templates
 ```
 ```
+Usage of module "read-s3":
+      --bucket string   Specify the bucket name using metadata
+      --path string     Object path using metadata
+```
+```
 Usage of module "stdin":
+```
+```
+Usage of module "stdout":
+```
+```
+Usage of module "tcp":
+      --addr string             Tcp address to connect to
+      --insecure                Don't verify the certificate chain. Uses TLS even without "--tls"
+      --read-timeout duration   Read timeout for the tcp connection (default 3s)
+      --tls string              Use TLS with servername in client hello
+```
+```
+Usage of module "tcp-server":
+      --connect-timeout duration   Max amount of time to wait for a potential connection when pipeline is closing (default 30s)
+      --listen string              Listen on addr:port. If port is 0, random port will be assigned
+      --read-timeout duration      Amout of time to wait reading from the connection (default 15s)
+      --tls                        Create a random certificate and use it as a tls server
+```
+```
+Usage of module "tee":
+      --pipe string   Pipeline definition
+```
+```
+Usage of module "tls":
+      --ca-cert string             Specify the certificate file for the CA
+      --ca-key string              Specify the key file for the CA
+      --connect-timeout duration   Max amount of time to wait for a potential connection when pipeline is closing (default 30s)
+      --decrypt string             TLS intercept the handshake and replace with own CA to decrypt the traffic. Use template, return boolean false or true. (default "false")
+      --listen string              Listen on addr:port. If port is 0, random port will be assigned
+      --read-timeout duration      Amout of time to wait reading from the connection (default 15s)
+```
+```
+Usage of module "unzip":
+      --pattern stringArray   Read the file each time it matches a pattern. (default [.*])
+```
+```
+Usage of module "upper":
 ```
 ```
 Usage of module "websocket":
@@ -675,56 +720,44 @@ Usage of module "websocket":
       --url string               Websocket server to connect to
 ```
 ```
-Usage of module "unzip":
-      --pattern stringArray   Read the file each time it matches a pattern. (default [.*])
+Usage of module "websocket-server":
+      --addr string                     Listen on an address
+      --close-timeout duration          Timeout to wait for after sending the closure message (default 15s)
+      --connect-timeout duration        Max amount of time to wait for a potential connection when pipeline is closing (default 30s)
+      --header stringArray              Set header in the form of "header: value"
+      --read-headers-timeout duration   Set the amount of time allowed to read request headers. (default 15s)
+      --read-timeout duration           Read timeout for the websocket connection (default 15s)
+      --show-client-headers             Show client headers in the logs
+      --show-server-headers             Show server headers in the logs
+      --text                            Set the websocket message's metadata to text
 ```
 ```
-Usage of module "gunzip":
-```
-```
-Usage of module "lower":
-```
-```
-Usage of module "stdout":
-```
-```
-Usage of module "tls":
-      --ca-cert string             Specify the certificate file for the CA
-      --ca-key string              Specify the key file for the CA
-      --connect-timeout duration   Max amount of time to wait for a potential connection when pipeline is closing (default 30s)
-      --decrypt string             TLS intercept the handshake and replace with own CA to decrypt the traffic. Use template, return boolean false or true. (default "false")
-      --listen string              Listen on addr:port. If port is 0, random port will be assigned
-      --read-timeout duration      Amout of time to wait reading from the connection (default 15s)
+Usage of module "write-elasticsearch":
+      --bulk-actions int          Max bulk actions when indexing (default 500)
+      --bulk-size int             Max bulk size in bytes when indexing (default 10485760)
+      --create                    Fail if the document ID already exists
+      --flush-interval duration   Max interval duration between two bulk requests (default 5s)
+      --index string              Default index to write to. Uses "_index" if found in input
+      --raw                       Save each message as a string in the "message" field with a "@timestamp", automatically generating ids. Expects "--index" to be present
+      --server string             Specify elasticsearch server to query (default "http://localhost:9200")
 ```
 ```
 Usage of module "write-file":
       --append        Append data instead of truncating when writting
-      --mode uint32   Set file's mode if created when writting (default 416)
+      --mode uint32   Set file's mode if created when writting, octal needs a leading 0 (default 416)
       --path string   Metadata template for file path
 ```
 ```
-Usage of module "base64":
-      --decode   Base64 decode
-      --encode   Base64 encode
-```
-```
-Usage of module "hex":
-      --decode   Hexadecimal decode
-      --encode   Hexadecimal encode
-```
-```
-Usage of module "pwn":
-      --file-pipe "read-file --path test.js"   Read content of the file from a pipeline. IE: "read-file --path test.js"
-```
-```
-Usage of module "upper":
+Usage of module "write-s3":
+      --bucket string   Specify the bucket name using metadata
+      --path string     Object path using metadata
 ```
 
 ## Design
 
 ### Pipeline
 
-Cryptocli passes data through step in a pipeline fashion.
+Cryptocli passes data through step in a pipeline fashion. What a module has to do is in [specs/pipeline.md](specs/pipeline.md).
 
 The main building block is a `pipeline`. It has a `in` and a `out`.
 
@@ -760,7 +793,7 @@ Below is an example of how a module looks like.
 
 Let's grab `tcp-server` for example. It listens on a `addr:port`, then accepts connections.
 
-`tcp-server` will accept only one connection. Data that comes from `in` will get witten to the socket, then data that are read from the socket will get written to `out`.
+`tcp-server` will accept only one connection, unless `--multi-streams` is set. Data that comes from `in` will get written to the socket, then data that are read from the socket will get written to `out`.
 
 ```
     +----------------+

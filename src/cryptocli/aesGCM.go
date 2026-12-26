@@ -21,31 +21,37 @@ func init() {
 aes-gcm module will encrypt/decrypt in a streaming fashion
 
 format:
-	12 bytes salt || 8 bytes nonce || 4 bytes length || x bytes data || ...
+	12 bytes salt || 8 bytes nonce || 4 bytes length || x bytes data || 16 bytes tag || 4 bytes length || ...
+
+The length is the one of the data, without the tag.
 
 encryption:
-	- A 12 bytes salt is generated and the key is derived using scrypt with 2^18 rounds
+	- A 12 bytes salt is generated and the 16 or 32 bytes key is derived using scrypt with N=2^18, r=8 and p=1
 	- We generate an 8 bytes nonce using crypto/rand.
-	- Then we write that nonce to the pipeline
-	- A 4 bytes counter is started
+	- Then we write the salt and that nonce to the pipeline
+	- A 4 bytes counter is started at 0
 	- The counter is appended to the nonce in little endian format
 	- The length of the payload is saved in little endian format and written to the pipeline
 	- Then we encrypt using the derived key and the 12 bytes nonce
-	- The length of the payload is added as additional data to verify
+	- The 4 bytes length is added as additional data to verify
+	- The encrypted payload is written to the pipeline, followed by its tag
 	- The counter is incremented
-	- If the counter reaches 2^32 - 1, a new 8 bytes salt is generated, written to the pipeline and the counter is reset to 0
+	- After the payload with counter 2^32 - 1, a new 8 bytes nonce is generated, written to the pipeline and the counter is reset to 0
 
 decryption:
 	- The salt is read from the pipeline
-  - The key gets derived using that salt and scrypt with 2^18 rounds
-	- We read the next 8 bytes to get the salt
-  - A counter is started and gets appened to the salt
-	- We then read the next 4 bytes which will be the length of the payload
-	- We read up to those 4 bytes in little endian format
+	- The key gets derived using that salt and scrypt with the same parameters
+	- We read the next 8 bytes to get the nonce
+	- A 4 bytes counter is started at 0 and gets appended to the nonce in little endian format
+	- We then read the next 4 bytes which is the length of the payload in little endian format
+	- We read that many bytes, plus 16 for the tag
 	- That data gets decrypted with the 4 bytes length as additional data
 	- The decrypted data is written to the pipeline
 	- The counter is incremented
-	- If the counter reaches 2^32 - 1, we read the next 8 bytes which will be the new salt, then the counter gets reset to 0
+	- After the payload with counter 2^32 - 1, we read the next 8 bytes which is the new nonce, then the counter gets reset to 0
+
+The end of the stream is not authenticated: if it is cut between two payloads,
+what comes before is decrypted and nothing tells that the rest is missing.
 */
 
 type AESGCM struct {
@@ -71,17 +77,17 @@ func (m *AESGCM) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 		return errors.Errorf("One of %q or %q is required in aes module", "encrypt", "decrypt")
 	}
 
-	if (! m.flags.half && ! m.flags.full) || (m.flags.half && m.flags.full) {
-		return errors.Errorf("One of %q or %q ir required in aes module", "128", "256")
+	if ! m.flags.half && ! m.flags.full {
+		return errors.Errorf("One of %q or %q is required in aes module", "128", "256")
 	}
 
 	if m.flags.passwordIn == "" {
-		return errors.Errorf("Flag %q cannot be empty in aes module", "password-pipe")
+		return errors.Errorf("Flag %q cannot be empty in aes module", "password-in")
 	}
 
 	m.password, err = ReadAllPipeline(m.flags.passwordIn)
 	if err != nil {
-		return errors.Wrapf(err, "Error reading password from %q flag in aes module", "password-pipe")
+		return errors.Wrapf(err, "Error reading password from %q flag in aes module", "password-in")
 	}
 
 	if len(m.password) == 0 {
@@ -108,6 +114,7 @@ func (m *AESGCM) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 			switch message.Type {
 				case MessageTypeTerminate:
 					if ! init {
+						mc.Start(nil)
 						close(mc.Channel)
 					}
 
@@ -255,14 +262,14 @@ func startAesGCMEncrypt(cb MessageChannelFunc, mc *MessageChannel, m *AESGCM, wg
 		return
 	}
 
-	outc <- salt
-
 	key, err := AESGCMDeriveKey(salt, m.password, m.flags.keyLen / 8)
 	if err != nil {
 		err = errors.Wrap(err, "Error derivating key in aes module")
 		log.Println(err.Error())
 		return
 	}
+
+	outc <- salt
 
 	aead, err := NewAESAEAD(key)
 	if err != nil {
@@ -279,7 +286,7 @@ func startAesGCMEncrypt(cb MessageChannelFunc, mc *MessageChannel, m *AESGCM, wg
 		return
 	}
 
-	outc <- nonce.Nonce()[:nonceLength]
+	outc <- append([]byte{}, nonce.Nonce()[:nonceLength]...)
 
 	l := make([]byte, 4)
 
@@ -301,7 +308,7 @@ func startAesGCMEncrypt(cb MessageChannelFunc, mc *MessageChannel, m *AESGCM, wg
 		}
 
 		if rotate {
-			outc <- nonce.Nonce()[:nonceLength]
+			outc <- append([]byte{}, nonce.Nonce()[:nonceLength]...)
 		}
 	}
 }
@@ -316,7 +323,7 @@ func (m *AESGCM) SetFlagSet(fs *pflag.FlagSet, args []string) {
 	fs.BoolVar(&m.flags.encrypt, "encrypt", false, "Encrypt")
 	fs.BoolVar(&m.flags.decrypt, "decrypt", false, "Decrypt")
 	fs.BoolVar(&m.flags.half, "128", true, "128 bits key")
-	fs.BoolVar(&m.flags.full, "256", false, "256 bits key")
+	fs.BoolVar(&m.flags.full, "256", false, "256 bits key, takes precedence over \"--128\"")
 	fs.StringVar(&m.flags.passwordIn, "password-in", "", "Pipeline definition to set the password")
 }
 
