@@ -87,6 +87,7 @@ func (m *ReadS3) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 							}
 						}
 
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 						go func() {
 							defer wg.Done()

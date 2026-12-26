@@ -12,9 +12,8 @@ const (
 	// The channel will be closed by the sender.
 	MessageTypeChannel MessageType = iota
 
-	// Terminate messages is used to instruct the module to terminate.
-	// It it expected to be recieved twice:
-	// 	once to shutdown the module and
+	// Terminate message instructs the module to finish its streams, then
+	// to pass the message on. See specs/pipeline.md.
 	MessageTypeTerminate
 )
 

@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/pflag"
 	"fmt"
 	"os"
+	"sort"
 )
 
 var MODULELIST = NewModuleList()
@@ -91,7 +92,13 @@ func (m *ModuleList) Help() (string) {
 
 	message := "List of all modules:"
 
+	names := make([]string, 0, len(m.modules))
 	for name := range m.modules {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
 		module := m.modules[name]
 
 		message += fmt.Sprintf("\n\t%s: %s", name, module.ShortDescription)

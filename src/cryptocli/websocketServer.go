@@ -48,7 +48,7 @@ func websocketServerUpgrade(m *WebsocketServer, conn *websocket.Conn, req *http.
 		"url": req.URL.String(),
 		"headers": req.Header,
 		"host": req.Host,
-		"remote-addr": conn.RemoteAddr(),
+		"remote-addr": conn.RemoteAddr().String(),
 		"request-uri": req.RequestURI,
 		"addr": m.addr,
 	})

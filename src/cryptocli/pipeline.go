@@ -164,7 +164,9 @@ func WriteToPipeline(pipe string, data []byte) error {
 }
 
 func ReadAllPipeline(pipe string) ([]byte, error) {
-	in, out, _, err := InitPipeline(pipe, &GlobalFlags{})
+	in, out, _, err := InitPipeline(pipe, &GlobalFlags{
+		MaxConcurrentStreams: 1,
+	})
 	if err != nil {
 		return nil, errors.Wrap(err, "Error starting pipeline")
 	}

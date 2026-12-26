@@ -236,14 +236,15 @@ func httpStartHandler(m *HTTP, cb MessageChannelFunc, mc *MessageChannel,  wg *s
 	}
 
 	resp, err := client.Do(req)
-	if m.showServerHeaders {
-		ShowHTTPServerHeaders(resp.Header)
-	}
 	if err != nil {
 		err = errors.Wrap(err, "Error sending request")
 		cancel <- err
 		close(cancel)
 		return
+	}
+
+	if m.showServerHeaders {
+		ShowHTTPServerHeaders(resp.Header)
 	}
 
 	log.Printf("Response status is %q\n", resp.Status)
@@ -269,21 +270,10 @@ func NewHTTP() (Module) {
 }
 
 func httpCreateTransport(insecure bool) (http.RoundTripper) {
-	var (
-		tr = &http.Transport{}
-		rt = http.DefaultTransport
-	)
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = httpCreateTLSConfig(insecure)
 
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if ok {
-		*tr = *transport
-
-		tr.TLSClientConfig = httpCreateTLSConfig(insecure)
-
-		rt = tr
-	}
-
-	return rt
+	return tr
 }
 
 func httpCreateTLSConfig(insecure bool) (config *tls.Config) {

@@ -107,6 +107,7 @@ func (m *Dgst) Init(in, out chan *Message, global *GlobalFlags) (error) {
 						}
 
 						hash := m.hash.New()
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 
 						go func() {

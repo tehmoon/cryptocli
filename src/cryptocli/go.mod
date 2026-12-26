@@ -1,4 +1,4 @@
-module main
+module github.com/tehmoon/cryptocli/src/cryptocli
 
 go 1.20
 

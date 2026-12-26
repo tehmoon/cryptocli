@@ -240,7 +240,7 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 				flags.MaxConcurrentStreams = int(maxConcurrentStreams)
 
 				if flags.MaxConcurrentStreams < 1 {
-					err = errors.Errorf("Flag %q cannot be less than 1\n", "max-concurrent-streams", call.CallerLocation())
+					err = errors.Errorf("Flag %q cannot be less than 1 in %s\n", "max-concurrent-streams", call.CallerLocation())
 					log.Println(err.Error())
 					return otto.UndefinedValue()
 				}

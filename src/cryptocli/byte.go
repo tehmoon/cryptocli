@@ -8,7 +8,6 @@ import (
 	"github.com/tehmoon/errors"
 	"bufio"
 	"regexp"
-	"fmt"
 )
 
 func init() {
@@ -28,14 +27,6 @@ type Byte struct {
 func (m *Byte) Init(in, out chan *Message, global *GlobalFlags) (err error) {
 	if m.messageSize > 0 && m.delimFlag != "" {
 		return errors.Errorf("Flag %q is mutually exclusive with flag %q\n", "message-size", "delimiter")
-	}
-
-	if m.delimFlag != "" {
-		// This will wrap the user's regex into two capture groups.
-		// The first group will match the begining of the data.
-		// Since ? is not greedy, it won't count as a match if the user's
-		// regex does not match either, returning the whole token if necessary.
-		m.delimFlag = fmt.Sprintf("(.*?)(%s)", m.delimFlag)
 	}
 
 	m.delimiter, err = regexp.Compile(m.delimFlag)
@@ -111,7 +102,7 @@ var ByteReaderCallbackFull = func(reader io.Reader, n int) (ByteReaderCallback) 
 		buff := make([]byte, n)
 		n, err := io.ReadFull(reader, buff)
 		if n > 0 {
-			return buff[:n], err
+			return buff[:n], nil
 		}
 
 		return nil, err
@@ -129,26 +120,19 @@ var ByteReaderCallbackDelim = func(reader io.Reader, delim *regexp.Regexp) (Byte
 
 	// Use a split function to split and advance from the byte stream
 	// If there is nothing to match, more data is asked.
-	// If there is a match, everything up to the match is returned.
+	// If there is a match, everything up to and including the match is returned.
+	// What is left at the end is returned as is.
 	scanner.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
-		finds := delim.FindSubmatch(data)
-
-		if len(finds) < 2 {
-			if atEOF {
-				return 0, nil, bufio.ErrFinalToken
-			}
-
-			return 0, nil, nil
+		loc := delim.FindIndex(data)
+		if loc != nil && loc[1] > 0 {
+			return loc[1], data[:loc[1]], nil
 		}
 
-		token = append(finds[1], finds[2]...)
-		if len(token) == 0 {
-			return 0, nil, nil
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
 		}
 
-		advance = len(token)
-
-		return advance, token, nil
+		return 0, nil, nil
 	})
 
 	return func() (data []byte, err error) {
@@ -197,11 +181,7 @@ func startByteHandler(m *Byte, cb MessageChannelFunc, mc *MessageChannel, wg *sy
 	}
 
 	skipped := 0
-	count := 1
-
-	if (m.maxMessages - m.skipMessages) <= 0 && m.skipMessages > 0 && m.maxMessages > 0 {
-		return
-	}
+	count := 0
 
 	for {
 		payload, err := brcb()
@@ -210,25 +190,24 @@ func startByteHandler(m *Byte, cb MessageChannelFunc, mc *MessageChannel, wg *sy
 			log.Println(err.Error())
 			break
 		}
-		if payload != nil {
-			if m.skipMessages > 0 && skipped < m.skipMessages {
-				skipped++
-				count++
-				continue
-			}
 
-			if len(payload) > 0 {
-				payload = append([]byte(m.prepend), payload...)
-				payload = append(payload, []byte(m.append)...)
+		if skipped < m.skipMessages {
+			skipped++
+			continue
+		}
 
-				outc <- payload
+		if len(payload) == 0 {
+			continue
+		}
 
-				if m.maxMessages > 0 && count >= m.maxMessages {
-					break
-				}
-			}
+		payload = append([]byte(m.prepend), payload...)
+		payload = append(payload, []byte(m.append)...)
 
-			count++
+		outc <- payload
+
+		count++
+		if m.maxMessages > 0 && count >= m.maxMessages {
+			break
 		}
 	}
 }

@@ -93,6 +93,7 @@ func (m *WriteElasticsearch) Init(in, out chan *Message, global *GlobalFlags) (e
 							}
 						}
 
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 						go func() {
 							defer wg.Done()
@@ -223,10 +224,15 @@ func startWriteElasticsearch(m *WriteElasticsearch, index string, client *elasti
 				data.Index = index
 			}
 
-			processor.Add(elastic.NewBulkIndexRequest().
+			req := elastic.NewBulkIndexRequest().
 				Index(data.Index).
 				Id(data.Id).
-				Doc(data.Source))
+				Doc(data.Source)
+			if m.create {
+				req.OpType("create")
+			}
+
+			processor.Add(req)
 		}
 	}(m, client, index, reader, outc, wg)
 

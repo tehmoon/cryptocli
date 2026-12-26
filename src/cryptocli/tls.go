@@ -50,11 +50,9 @@ func tlsHandler(conn net.Conn, m *TLS, relay *TLSRelayer) {
 	mc, cb, wg := relay.MessageChannel, relay.Callback, relay.Wg
 	defer wg.Done()
 
-	log.Printf("Client %q is connected\n", conn.LocalAddr().String())
+	log.Printf("Client %q is connected\n", conn.RemoteAddr().String())
 
 	wrapper := NewTLSWrapper(conn)
-
-	log.Printf("New connection accepted from %s\n", wrapper.LocalAddr())
 
 	var inc chan []byte
 	var decrypt bool
@@ -62,7 +60,7 @@ func tlsHandler(conn net.Conn, m *TLS, relay *TLSRelayer) {
 	config := &tls.Config{
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (config *tls.Config, err error) {
 			metadata := map[string]interface{}{
-				"local-addr": conn.RemoteAddr().String(),
+				"local-addr": conn.LocalAddr().String(),
 				"remote-addr": conn.RemoteAddr().String(),
 				"addr": m.addr,
 				"servername": hello.ServerName,

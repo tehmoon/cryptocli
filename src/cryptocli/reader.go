@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"github.com/tehmoon/errors"
 )
@@ -67,60 +68,23 @@ func ReadBytesStep(r io.Reader, cb func([]byte) (bool)) (error) {
 	return err
 }
 
-type MessageReader struct {
-	reader *io.PipeReader
-	writer *io.PipeWriter
-	sync chan struct{}
-	err error
-}
-
-// Wrap chan *Message into a io.Pipe to make a io.ReadCloser()
-func NewMessageReader(c chan []byte) (*MessageReader) {
-	mr := &MessageReader{
-		sync: make(chan struct{}, 0),
-	}
-
-	mr.reader, mr.writer = io.Pipe()
+// Wrap a channel into a io.ReadCloser
+func NewMessageReader(c chan []byte) (io.ReadCloser) {
+	reader, writer := io.Pipe()
 
 	go func() {
-		opened := false
+		defer writer.Close()
 
-		LOOP: for {
-			select {
-				case payload, ok := <- c:
-					if ! ok {
-						opened = true
-						break LOOP
-					}
-
-					_, mr.err = mr.writer.Write(payload)
-					if mr.err != nil {
-						opened = true
-						break LOOP
-					}
-				case <- mr.sync:
-					break LOOP
+		for payload := range c {
+			_, err := writer.Write(payload)
+			if err != nil {
+				// The reader is closed
+				return
 			}
-		}
-
-		if opened {
-			mr.writer.CloseWithError(mr.err)
-			<- mr.sync
 		}
 	}()
 
-	return mr
-}
-
-func (mr MessageReader) Read(p []byte) (int, error) {
-	return mr.reader.Read(p)
-}
-
-func (mr MessageReader) Close() (error) {
-	mr.writer.CloseWithError(mr.err)
-	mr.sync <- struct{}{}
-
-	return mr.err
+	return reader
 }
 
 type ChannelReader struct {
@@ -141,7 +105,7 @@ func NewChannelReader(c chan []byte) (cr *ChannelReader) {
 
 func (cr *ChannelReader) Read(p []byte) (n int, err error) {
 	if cr.crumb == nil {
-		return -1, ErrChannelReaderClosed
+		return 0, ErrChannelReaderClosed
 	}
 
 	if len(cr.crumb) >= len(p) {
@@ -181,8 +145,6 @@ func (cr *ChannelReader) Read(p []byte) (n int, err error) {
 			return len(p), nil
 		}
 	}
-
-	return -1, errors.New("Un-handled error")
 }
 
 func (cr *ChannelReader) Crumbs() (payload []byte, err error) {
@@ -212,35 +174,29 @@ func (cr *ChannelReader) ReadMessage() (payload []byte, err error) {
 
 var ErrChannelReaderClosed = errors.New("Channel reader already closed")
 
+// Return the next line without its new line. The last line does not need one.
 func (cr *ChannelReader) ReadLine() (payload []byte, err error) {
 	if cr.crumb == nil {
 		return nil, ErrChannelReaderClosed
 	}
 
-	if len(cr.crumb) != 0 {
-		for i, c := range cr.crumb {
-			if c == '\n' {
-				payload = cr.crumb[:i]
-				cr.crumb = cr.crumb[i:]
-				return payload, nil
-			}
-		}
-	}
-
 	for {
+		i := bytes.IndexByte(cr.crumb, '\n')
+		if i >= 0 {
+			payload = cr.crumb[:i]
+			cr.crumb = cr.crumb[i + 1:]
+			return payload, nil
+		}
+
 		payload, opened := <- cr.c
 		if ! opened {
-			crumb := cr.crumb
-			cr.crumb = make([]byte, 0)
-			return crumb, io.EOF
-		}
-
-		for i, c := range payload {
-			if c == '\n' {
-				payload = append(cr.crumb, payload[:i]...)
-				cr.crumb = payload[i:]
-				return payload, nil
+			if len(cr.crumb) == 0 {
+				return nil, io.EOF
 			}
+
+			payload = cr.crumb
+			cr.crumb = make([]byte, 0)
+			return payload, nil
 		}
 
 		cr.crumb = append(cr.crumb, payload...)

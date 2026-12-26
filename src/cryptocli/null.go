@@ -47,6 +47,7 @@ func (m Null) Init(in, out chan *Message, global *GlobalFlags) (error) {
 							}
 						}
 
+						mc := mc // the next stream reassigns it
 						wg.Add(1)
 						go func() {
 							defer wg.Done()
