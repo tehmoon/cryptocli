@@ -49,13 +49,13 @@ go build -o cryptocli .
 
 - The exit status is 0 even when a module fails: a refused connection, a wrong password, a file that cannot be written. Read the logs
 - The Elasticsearch modules are written for Elasticsearch 7.x
-- `write-elasticsearch` reads `{"_index": "", "_id": "", "_source": {}}` documents unless `--raw` is set. Only `_source` is required
+- `write-elasticsearch` reads `{"_index": "", "_id": "", "_source": {}}` documents unless `--raw` is set. `_source` is required, and `_index` when `--index` is not set
 - `http` does not follow redirects unless `--max-redirects` is set
 - `http-server` only answers `GET` requests, and `POST` on `/` with `--file-upload`
 - `fork` runs the program with an empty environment and does not show its stderr
 - `byte --delimiter` keeps everything in memory until the next delimiter. One of variable length, `,+` for example, can be cut in two
 - `tcp` closes the connection as soon as its input ends, before the answer if it is late
-- The `tcp`, `tls` and `websocket` modules, clients and servers, close a connection that receives nothing for `--read-timeout`, even while they send
+- `tcp`, `tcp-server` and `tls` close a connection that receives nothing for `--read-timeout`, even while they send. `websocket` and `websocket-server` stop reading it
 - `--connect-timeout` stops counting as soon as the previous module opens a stream, which most of them do when they start
 - `aes-gcm` cannot tell when the end of the data has been cut off
 - The Docker image has no CA certificates and no `/tmp`: it cannot verify a TLS server, and `unzip` does not work
@@ -308,7 +308,7 @@ curl \
   --resolve www.google.com:8080:127.0.0.1
 ```
 
-The CA certificate and key are printed in the logs. Save the certificate and pass it to curl with `--cacert`. To use the same CA next time, save both and use the `--ca-cert` and `--ca-key` arguments.
+The CA certificate and key are printed in the logs. Add the certificate to the ones that curl trusts. To use the same CA next time, save both and use the `--ca-cert` and `--ca-key` arguments.
 
 ### Websocket reverse shell
 

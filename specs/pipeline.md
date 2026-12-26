@@ -42,5 +42,5 @@ Either way it ends with `<- in` then `close(out)`: one last message, or the clos
 ## Adding a module
 
 1. Copy the closest module and register it in its `init()` with `MODULELIST.Register`.
-2. Follow the rules above. Add its pipeline to `TestTransforms` and `TestMultiStreams` in `pipeline_test.go`.
+2. Follow the rules above. Add its pipeline to `TestTransforms`, `TestMultiStreams` and `TestNoStream` in `pipeline_test.go`.
 3. If it sends metadata, add it to the README's "Metadata Modules", and regenerate the README's usage (see `CLAUDE.md`).

@@ -59,7 +59,7 @@ func ReadBytesStep(r io.Reader, cb func([]byte) (bool)) (error) {
 
 		down++
 
-		if down == 3 && power != ReaderMinPowerSize {
+		if down >= 3 && power != ReaderMinPowerSize {
 			power--
 			down = 0
 		}
@@ -103,48 +103,27 @@ func NewChannelReader(c chan []byte) (cr *ChannelReader) {
 	return cr
 }
 
+// Return what is available, so that live data is not held back.
+// Use io.ReadFull to get a full buffer.
 func (cr *ChannelReader) Read(p []byte) (n int, err error) {
 	if cr.crumb == nil {
 		return 0, ErrChannelReaderClosed
 	}
 
-	if len(cr.crumb) >= len(p) {
-		copy(p, cr.crumb[:len(p)])
-		cr.crumb = cr.crumb[len(p):]
-		return len(p), nil
-	}
-
-	for {
+	for len(cr.crumb) == 0 {
 		payload, opened := <- cr.c
 		if ! opened {
-			// if there are more to copy but channel is closed
-			if len(cr.crumb) > len(p) {
-				// copy everything in the buffer
-				copy(p, cr.crumb)
-				// truncate the buffer
-				cr.crumb = cr.crumb[:len(p)]
-
-				// the rest will be picked up by the same path
-				return len(p), nil
-			}
-
-			// The buffer is now smaller than what needs to be copied
-			copy(p, cr.crumb)
-			// save the length of the buffer
-			bytesCopied := len(cr.crumb)
-			// delete the buffer
 			cr.crumb = nil
-			return bytesCopied, io.EOF
+			return 0, io.EOF
 		}
 
 		cr.crumb = append(cr.crumb, payload...)
-
-		if len(cr.crumb) >= len(p) {
-			copy(p, cr.crumb[:len(p)])
-			cr.crumb = cr.crumb[len(p):]
-			return len(p), nil
-		}
 	}
+
+	n = copy(p, cr.crumb)
+	cr.crumb = cr.crumb[n:]
+
+	return n, nil
 }
 
 func (cr *ChannelReader) Crumbs() (payload []byte, err error) {

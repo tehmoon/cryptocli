@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -192,6 +191,33 @@ func TestTransforms(t *testing.T) {
 	}
 }
 
+// A piece has to come out as soon as its delimiter is there.
+func TestByteLive(t *testing.T) {
+	addr := freeAddr(t)
+
+	in, out, _, err := InitPipeline("tcp-server --listen "+addr+" -- byte --delimiter ,", &GlobalFlags{MaxConcurrentStreams: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go RelayMessages(in, out)
+
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(testTimeout / 10))
+
+	for _, want := range []string{"a,", strings.Repeat("b", 100000) + ",", "c,"} {
+		fmt.Fprint(conn, want)
+
+		got := make([]byte, len(want))
+		if n, err := io.ReadFull(conn, got); err != nil || string(got) != want {
+			t.Fatalf("%d bytes sent, %d received: %v", len(want), n, err)
+		}
+	}
+}
+
 // Outputs have to match their own input when many streams are open at once.
 func TestMultiStreams(t *testing.T) {
 	dir := t.TempDir()
@@ -355,14 +381,38 @@ func TestAESGCM(t *testing.T) {
 	}
 }
 
+type readerFunc func(p []byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// The buffer grows with full reads and goes back to its minimum, not below.
 func TestReadBytesStepBuffer(t *testing.T) {
-	ReadBytesStep(iotest.OneByteReader(strings.NewReader(strings.Repeat("a", 100))), func(payload []byte) bool {
-		if cap(payload) < 2<<ReaderMinPowerSize {
-			t.Errorf("the buffer went down to %d bytes", cap(payload))
-			return false
+	const min = 2 << ReaderMinPowerSize
+	reads, largest, last := 0, 0, 0
+
+	ReadBytesStep(readerFunc(func(p []byte) (int, error) {
+		reads++
+		switch {
+		case reads > 100:
+			return 0, io.EOF
+		case reads > 20 && reads <= 25:
+			return len(p), nil
+		}
+		return 1, nil
+	}), func(payload []byte) bool {
+		last = cap(payload)
+		if last < min {
+			t.Errorf("read %d: the buffer went down to %d bytes", reads, last)
+		}
+		if last > largest {
+			largest = last
 		}
 		return true
 	})
+
+	if largest <= min || last != min {
+		t.Errorf("the buffer went up to %d bytes then down to %d, want more than %d then %d", largest, last, min, min)
+	}
 }
 
 func TestReadLine(t *testing.T) {
@@ -521,6 +571,46 @@ func TestServerMetadata(t *testing.T) {
 	}
 }
 
+// A connection still waits for its input stream when the server is terminated.
+func TestServerTerminated(t *testing.T) {
+	dials := map[string]func(addr string){
+		"tcp-server --listen ": func(addr string) { net.Dial("tcp", addr) },
+		"tls --listen ":        func(addr string) { net.Dial("tcp", addr) },
+		"http-server --addr ":  func(addr string) { http.Get("http://" + addr) },
+		"websocket-server --addr ": func(addr string) {
+			websocket.DefaultDialer.Dial("ws://"+addr, nil)
+		},
+	}
+
+	for module, dial := range dials {
+		addr := freeAddr(t)
+
+		in, out, _, err := InitPipeline(module+addr, &GlobalFlags{MultiStreams: true, MaxConcurrentStreams: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go dial(addr)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+
+			cb := (<-in).Interface.(MessageChannelFunc)
+			out <- &Message{Type: MessageTypeTerminate}
+			close(out)
+
+			_, inc := cb()
+			DrainChannel(inc, nil)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(testTimeout / 10):
+			t.Errorf("%q did not finish", module)
+		}
+	}
+}
+
 func TestTLSInvalidClient(t *testing.T) {
 	addr := freeAddr(t)
 
@@ -616,8 +706,9 @@ func TestElasticsearch(t *testing.T) {
 		}
 	}
 
-	if got := run(t, "write-elasticsearch --server "+server.URL, `{"user": "bob"}`, `{}`); got != "" {
-		t.Errorf("wrote a document without a _source: %q", got)
+	got := run(t, "write-elasticsearch --index a --server "+server.URL, `{"user": "bob"}`, `{"_id": "1", "_source": {}}`)
+	if want := `{"index":{"_index":"a","_id":"1"}}`; got != want {
+		t.Errorf("a document without a _source, then a good one: got %q, want %q", got, want)
 	}
 }
 

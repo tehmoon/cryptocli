@@ -338,6 +338,7 @@ func (m *WebsocketServer) Init(in, out chan *Message, global *GlobalFlags) (erro
 		close(connc)
 
 		for _, mc := range mcs {
+			mc.Start(nil)
 			close(mc.Channel)
 		}
 

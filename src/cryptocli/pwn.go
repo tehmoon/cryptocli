@@ -496,8 +496,8 @@ func PwnHandler(m *Pwn, cb MessageChannelFunc, mc *MessageChannel, js *ast.Progr
 		}
 
 		payload := make([]byte, first)
-		n, err := reader.Read(payload)
-		if err != nil && err != io.EOF {
+		n, err := io.ReadFull(reader, payload)
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			err = errors.Wrapf(err, "Error reading from pipe in %s\n", call.CallerLocation())
 			log.Println(err.Error())
 			return otto.UndefinedValue()

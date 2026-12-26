@@ -223,7 +223,7 @@ func startWriteElasticsearch(m *WriteElasticsearch, index string, client *elasti
 
 			if data.Source == nil {
 				log.Println("Missing \"_source\" in the JSON document in write-elasticsearch")
-				return
+				continue
 			}
 
 			if data.Index == "" {
